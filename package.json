@@ -1,7 +1,7 @@
 {
-  "name": "frontend",
+  "name": "manomitra-frontend",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,8 +13,6 @@
     "@google/genai": "^1.28.0",
     "face-api.js": "^0.22.2",
     "lucide-react": "^0.552.0",
-    "mic-recorder-to-mp3": "^2.2.2",
-    "openai": "^6.7.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },

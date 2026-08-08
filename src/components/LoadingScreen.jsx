@@ -1,20 +1,17 @@
 // src/components/LoadingScreen.jsx
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as faceapi from 'face-api.js';
 
-// --- (All the logic and timer constants are identical) ---
-const DETECTION_TIMEOUT_MS = 15000;
+const DETECTION_TIMEOUT_MS = 10000;
 const DETECTION_INTERVAL_MS = 750;
 
 function LoadingScreen({ onMoodDetected }) {
   const videoRef = useRef(null);
-  const [statusText, setStatusText] = useState('Starting camera...');
+  const [statusText, setStatusText] = useState('Initializing camera...');
   const intervalRef = useRef(null);
   const timeoutRef = useRef(null);
   const isDetectionDone = useRef(false);
 
-  // --- (All the logic functions: cleanup, useEffect, handleVideoPlay ---
-  // --- are identical and correct. No changes needed there.) ---
   const cleanup = () => {
     if (intervalRef.current) clearInterval(intervalRef.current);
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -26,37 +23,47 @@ function LoadingScreen({ onMoodDetected }) {
   useEffect(() => {
     const startVideo = async () => {
       try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri('/models'),
+          faceapi.nets.faceLandmark68TinyNet.loadFromUri('/models'),
+          faceapi.nets.faceExpressionNet.loadFromUri('/models'),
+        ]);
+
         const stream = await navigator.mediaDevices.getUserMedia({ video: {} });
         if (videoRef.current) videoRef.current.srcObject = stream;
       } catch (err) {
-        console.error('Error accessing webcam:', err);
-        setStatusText('Error: Could not access camera.');
+        console.error('Error accessing webcam/models:', err);
+        setStatusText('Continuing with neutral baseline...');
+        setTimeout(() => onMoodDetected('calm'), 1500);
       }
     };
+
     startVideo();
     return cleanup;
   }, []);
 
   const handleVideoPlay = () => {
     if (intervalRef.current) return;
-    setStatusText('Analyzing your... aura.');
+    setStatusText('Sensing your emotional state...');
 
     const detectFace = async () => {
       if (isDetectionDone.current || !videoRef.current) return;
-      const detections = await faceapi.detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks(true).withFaceExpressions();
+      try {
+        const detections = await faceapi
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions())
+          .withFaceExpressions();
 
-      if (detections && !isDetectionDone.current) {
-        isDetectionDone.current = true;
-        const dominantEmotion = Object.keys(detections.expressions).reduce(
-          (a, b) => (detections.expressions[a] > detections.expressions[b] ? a : b)
-        );
-        console.log('Smart loop success! Emotion:', dominantEmotion);
-        setStatusText('Done!');
-        cleanup();
-        setTimeout(() => onMoodDetected(dominantEmotion), 1200);
-      } else if (!detections) {
-        console.log('No face detected, trying again...');
+        if (detections && !isDetectionDone.current) {
+          isDetectionDone.current = true;
+          const dominantEmotion = Object.keys(detections.expressions).reduce((a, b) =>
+            detections.expressions[a] > detections.expressions[b] ? a : b
+          );
+          setStatusText(`Detected mood: ${dominantEmotion}`);
+          cleanup();
+          setTimeout(() => onMoodDetected(dominantEmotion), 1000);
+        }
+      } catch (e) {
+        console.warn('Initial mood check failed:', e);
       }
     };
 
@@ -64,58 +71,46 @@ function LoadingScreen({ onMoodDetected }) {
     timeoutRef.current = setTimeout(() => {
       if (!isDetectionDone.current) {
         isDetectionDone.current = true;
-        console.log('Timeout: No face detected, defaulting to neutral.');
-        setStatusText('Could not detect face... continuing.');
+        setStatusText('Welcome! Setting baseline mood...');
         cleanup();
-        setTimeout(() => onMoodDetected('neutral'), 1500);
+        setTimeout(() => onMoodDetected('calm'), 1200);
       }
     }, DETECTION_TIMEOUT_MS);
   };
 
-  // --- NEW UI LAYOUT (THE FIX) ---
   return (
-    // 1. Main container: This is our anchor
-    <div className="relative h-screen w-screen overflow-hidden bg-theme-purple">
-      
-      {/* 2. Top Banner (z-20) */}
-      {/* Positioned 8 units from the top, centered horizontally */}
-      <div className="absolute top-8 left-1/2 z-20 w-full max-w-xs -translate-x-1/2 px-8">
-        <div className="w-full rounded-full bg-theme-text p-3 shadow-button-3d">
-          <p className="text-center font-display text-lg text-white">
-            {statusText.toUpperCase()}!!
-          </p>
+    <div className="relative h-screen w-screen overflow-hidden bg-[#F9F6F0] text-stone-800 font-serif flex flex-col items-center justify-center p-6 selection:bg-emerald-200">
+      <div className="text-center space-y-3 max-w-sm">
+        <h2 className="text-3xl font-semibold text-emerald-950">ManoMitra</h2>
+        <div className="px-4 py-2 bg-stone-200/70 border border-stone-300 rounded-full inline-block">
+          <p className="text-sm font-sans text-stone-700">{statusText}</p>
         </div>
       </div>
 
-      {/* 3. Middle Content (z-20) */}
-      {/* Centered perfectly in the middle of the screen */}
-      <div className="absolute top-[45%] left-1/2 z-20 flex w-full -translate-x-1/2 -translate-y-1/2 flex-col items-center">
+      {/* Stable Video Container with outer decorative aura ring */}
+      <div className="my-8 relative w-56 h-56 flex items-center justify-center">
+        {/* Outer decorative spinning dashed border ring (video inside stays STABLE) */}
+        <div 
+          className="absolute inset-0 rounded-full border-2 border-dashed border-emerald-600/40 animate-spin" 
+          style={{ animationDuration: '20s' }}
+        />
         
-        {/* The Live Video Feed */}
-        <div className="relative h-64 w-64">
+        {/* Stable Video Box */}
+        <div className="w-48 h-48 rounded-full overflow-hidden shadow-inner bg-stone-900 border-2 border-emerald-700/30 z-10">
           <video
             ref={videoRef}
             autoPlay
             muted
+            playsInline
             onPlay={handleVideoPlay}
-            className="h-full w-full rounded-full object-cover"
-            style={{ transform: "scaleX(-1)" }}
+            className="w-full h-full object-cover transform -scale-x-100"
           />
         </div>
-        
-        {/* The Text Below */}
-        <p className="mt-8 text-center font-display text-2xl text-theme-text">
-          DOING EINSTEIN LEVEL CALCULATIONS...
-        </p>
       </div>
 
-      {/* 4. Bottom Graphics (z-10) */}
-      {/* Positioned at the bottom, behind the middle content */}
-      <img
-        src="/assets/leaves-footer.png"
-        alt="UI Graphics"
-        className="absolute bottom-0 left-0 z-10 w-full pointer-events-none"
-      />
+      <p className="text-xs text-stone-500 font-sans tracking-wide italic">
+        Preparing your voice-first safe space...
+      </p>
     </div>
   );
 }

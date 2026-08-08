@@ -1,66 +1,133 @@
 // src/utils/useAudioRecorder.js
 import { useState, useRef, useEffect } from 'react';
+import { WavAudioRecorder } from './wavAudioRecorder';
 
 export const useAudioRecorder = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [isPermissionGranted, setIsPermissionGranted] = useState(false);
+  const [volume, setVolume] = useState(0);
 
-  const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
+  const wavRecorderRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const animFrameRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const transcriptRef = useRef('');
 
-  // 1. Ask for permission once
+  // Ask for permission once
   useEffect(() => {
     navigator.mediaDevices
       .getUserMedia({ audio: true })
       .then(() => {
         setIsPermissionGranted(true);
-        console.log('Mic permission granted');
       })
       .catch((err) => {
         console.error('Mic permission denied:', err);
         setIsPermissionGranted(false);
       });
+
+    return () => {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (audioContextRef.current) audioContextRef.current.close();
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (e) {}
+      }
+    };
   }, []);
 
-  // 2. Start Recording
   const startRecording = async () => {
     if (!isPermissionGranted) {
       console.error('Cannot record, permission denied.');
       return;
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    // We record in 'audio/webm', which Gemini supports
-    const options = { mimeType: 'audio/webm' }; 
-    const mediaRecorder = new MediaRecorder(stream, options);
-    mediaRecorderRef.current = mediaRecorder;
-    audioChunksRef.current = [];
+    try {
+      transcriptRef.current = '';
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-    mediaRecorder.ondataavailable = (event) => {
-      audioChunksRef.current.push(event.data);
-    };
+      // Start raw 16kHz PCM WAV recorder
+      const wavRecorder = new WavAudioRecorder();
+      await wavRecorder.start();
+      wavRecorderRef.current = wavRecorder;
 
-    mediaRecorder.start();
-    setIsRecording(true);
-  };
+      // Setup Web Speech Recognition for fallback transcript logging
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRecognition) {
+        try {
+          const recognition = new SpeechRecognition();
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.lang = 'en-US';
 
-  // 3. Stop Recording
-  const stopRecording = () => {
-    return new Promise((resolve) => {
-      if (!mediaRecorderRef.current) {
-        return resolve(null);
+          recognition.onresult = (event) => {
+            let finalTranscript = '';
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+              finalTranscript += event.results[i][0].transcript;
+            }
+            if (finalTranscript) {
+              transcriptRef.current = finalTranscript;
+            }
+          };
+
+          recognition.start();
+          recognitionRef.current = recognition;
+        } catch (recErr) {
+          console.warn('Speech recognition warning:', recErr);
+        }
       }
 
-      mediaRecorderRef.current.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop());
-        setIsRecording(false);
-        resolve(audioBlob); // Send the final Blob back
-      };
+      // Setup audio analyzer for volume reactivity
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      audioContextRef.current = audioCtx;
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
 
-      mediaRecorderRef.current.stop();
-    });
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+      const updateVolume = () => {
+        analyser.getByteFrequencyData(dataArray);
+        const sum = dataArray.reduce((acc, val) => acc + val, 0);
+        const avg = sum / dataArray.length;
+        const normalized = Math.min(avg / 128, 1);
+        setVolume(normalized);
+        animFrameRef.current = requestAnimationFrame(updateVolume);
+      };
+      updateVolume();
+
+      setIsRecording(true);
+    } catch (err) {
+      console.error('Failed to start recording:', err);
+    }
   };
 
-  return { isRecording, startRecording, stopRecording };
+  const stopRecording = async () => {
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+    }
+    setVolume(0);
+
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch (e) {}
+    }
+
+    let wavBlob = null;
+    if (wavRecorderRef.current) {
+      wavBlob = await wavRecorderRef.current.stop();
+      wavRecorderRef.current = null;
+    }
+
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+    }
+
+    setIsRecording(false);
+    return {
+      audioBlob: wavBlob, // 16kHz Little-Endian PCM WAV Blob matching Gemini specifications
+      transcriptText: transcriptRef.current.trim(),
+    };
+  };
+
+  return { isRecording, volume, startRecording, stopRecording };
 };

@@ -1,13 +1,52 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Lilita+One&display=swap');
-
-@font-face {
-  font-family: 'Frankfurter';
-  /* 2. Point to the file in your public folder */
-  src: url('/assets/Frankfurter.ttf') format('truetype');
-  font-weight: normal;
-  font-style: normal;
-}
+@import url('https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400..700;1,400..700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,300;1,400&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Lora', 'Merriweather', Georgia, serif;
+    background-color: #F9F6F0;
+    color: #292524;
+  }
+}
+
+/* Organic Morphing Breathing Keyframes */
+@keyframes orbBreath {
+  0% {
+    border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%;
+    transform: scale(0.96) rotate(0deg);
+  }
+  50% {
+    border-radius: 40% 60% 70% 30% / 50% 60% 30% 60%;
+    transform: scale(1.08) rotate(180deg);
+  }
+  100% {
+    border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%;
+    transform: scale(0.96) rotate(360deg);
+  }
+}
+
+@keyframes orbVibrate {
+  0%, 100% {
+    transform: scale(1.02) translate(0, 0);
+  }
+  25% {
+    transform: scale(1.04) translate(-1px, 2px);
+  }
+  50% {
+    transform: scale(1.03) translate(2px, -1px);
+  }
+  75% {
+    transform: scale(1.05) translate(-2px, -1px);
+  }
+}
+
+.animate-orb-breath {
+  animation: orbBreath 8s ease-in-out infinite;
+}
+
+.animate-orb-vibrate {
+  animation: orbVibrate 0.4s ease-in-out infinite;
+}
