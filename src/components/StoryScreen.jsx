@@ -37,7 +37,7 @@ export default function StoryScreen({ baselineMood = 'calm' }) {
   const [errorMessage, setErrorMessage] = useState('');
 
   const hasWelcomedRef = useRef(false);
-  const { isRecording, volume, startRecording, stopRecording } = useAudioRecorder();
+  const { isRecording, startRecording, stopRecording } = useAudioRecorder();
 
   // Setup TTS callbacks & real-time subtitle tracking
   useEffect(() => {

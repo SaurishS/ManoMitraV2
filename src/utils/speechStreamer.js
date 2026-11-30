@@ -5,7 +5,7 @@
 export const cleanTextForSpeech = (text) => {
   if (!text) return '';
   return text
-    .replace(/[\*\_~#`]+/g, '') // strip markdown asterisks, hashes, underscores, backticks
+    .replace(/[*_~#`]+/g, '') // strip markdown asterisks, hashes, underscores, backticks
     .replace(/\[?\b\d{1,2}:\d{2}(?::\d{2})?\b\]?/g, '') // strip audio timecode timestamps (00:25, [01:08])
     .replace(/Chapter\s+\d+:?/gi, '') // remove "Chapter 1:" headers if generated
     .replace(/Setting the Scene:?/gi, '') // remove "Setting the Scene:" headers

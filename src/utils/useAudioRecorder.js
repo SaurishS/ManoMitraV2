@@ -4,11 +4,11 @@ import { WavAudioRecorder } from './wavAudioRecorder';
 
 export const useAudioRecorder = () => {
   const [isRecording, setIsRecording] = useState(false);
-  const [isPermissionGranted, setIsPermissionGranted] = useState(false);
   const [volume, setVolume] = useState(0);
 
   const wavRecorderRef = useRef(null);
   const audioContextRef = useRef(null);
+  const analyserStreamRef = useRef(null);
   const animFrameRef = useRef(null);
   const recognitionRef = useRef(null);
   const transcriptRef = useRef('');
@@ -17,32 +17,36 @@ export const useAudioRecorder = () => {
   useEffect(() => {
     navigator.mediaDevices
       .getUserMedia({ audio: true })
-      .then(() => {
-        setIsPermissionGranted(true);
+      .then((stream) => {
+        stream.getTracks().forEach((t) => t.stop());
       })
       .catch((err) => {
         console.error('Mic permission denied:', err);
-        setIsPermissionGranted(false);
       });
 
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-      if (audioContextRef.current) audioContextRef.current.close();
+      if (analyserStreamRef.current) {
+        analyserStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close().catch(() => {});
+      }
       if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch (e) {}
+        try {
+          recognitionRef.current.stop();
+        } catch (err) {
+          console.warn('Speech recognition cleanup:', err);
+        }
       }
     };
   }, []);
 
   const startRecording = async () => {
-    if (!isPermissionGranted) {
-      console.error('Cannot record, permission denied.');
-      return;
-    }
-
     try {
       transcriptRef.current = '';
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      analyserStreamRef.current = stream;
 
       // Start raw 16kHz PCM WAV recorder
       const wavRecorder = new WavAudioRecorder();
@@ -109,7 +113,11 @@ export const useAudioRecorder = () => {
     setVolume(0);
 
     if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch (e) {}
+      try {
+        recognitionRef.current.stop();
+      } catch (err) {
+        console.warn('Speech recognition stop:', err);
+      }
     }
 
     let wavBlob = null;
@@ -118,7 +126,12 @@ export const useAudioRecorder = () => {
       wavRecorderRef.current = null;
     }
 
-    if (audioContextRef.current) {
+    if (analyserStreamRef.current) {
+      analyserStreamRef.current.getTracks().forEach((t) => t.stop());
+      analyserStreamRef.current = null;
+    }
+
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
       audioContextRef.current.close().catch(() => {});
     }
 

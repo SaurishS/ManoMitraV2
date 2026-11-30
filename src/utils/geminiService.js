@@ -57,17 +57,24 @@ export const createGeminiClient = (customKey) => {
 /**
  * Parses raw Google API / RPC JSON errors into friendly human-readable messages.
  */
-export const parseGeminiError = (err) => {
-  const rawString = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+export const parseGeminiError = (err, provider = 'gemini') => {
+  const rawString = typeof err === 'string' ? err : err?.message || JSON.stringify(err || '');
+  const lower = rawString.toLowerCase();
 
-  if (rawString.includes('RESOURCE_EXHAUSTED') || rawString.includes('429') || rawString.includes('Quota exceeded')) {
-    return 'Quota limit exceeded on your current Gemini API Key. Please enter a new key in Settings or wait a few moments.';
+  if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota') || lower.includes('rate limit')) {
+    return `Quota/rate limit exceeded on your ${provider === 'groq' ? 'Groq' : 'Gemini'} API Key. Please enter a new key in Settings or wait a few moments.`;
   }
-  if (rawString.includes('API_KEY_INVALID') || rawString.includes('API key not valid') || rawString.includes('400')) {
-    return 'Invalid Gemini API Key. Please check and re-enter your key in Settings.';
+  if (lower.includes('api_key_invalid') || lower.includes('api key not valid') || lower.includes('invalid_api_key') || lower.includes('401') || lower.includes('400')) {
+    return `Invalid ${provider === 'groq' ? 'Groq' : 'Gemini'} API Key. Please check and re-enter your key in Settings.`;
+  }
+  if (lower.includes('403') || lower.includes('permission_denied')) {
+    return `Permission denied for this ${provider === 'groq' ? 'Groq' : 'Gemini'} API Key. Verify key permissions in your provider console.`;
+  }
+  if (lower.includes('404') || lower.includes('not_found')) {
+    return 'Requested AI model was not found or is unavailable for this API key.';
   }
 
-  return 'Could not connect to Gemini API. Please check your network and API key in Settings.';
+  return `Could not connect to ${provider === 'groq' ? 'Groq' : 'Gemini'} API. Please check your network and API key in Settings.`;
 };
 
 /**
@@ -85,8 +92,90 @@ export const blobToBase64 = (blob) => {
   });
 };
 
+const streamGroqResponse = async ({
+  apiKey,
+  userPrompt,
+  audioBlob,
+  currentMood,
+  chatHistory,
+  systemInstruction,
+  onSentenceChunk,
+}) => {
+  let effectiveUserText = userPrompt || '';
+
+  if (audioBlob) {
+    const audioFile = new File([audioBlob], 'user_audio.wav', { type: audioBlob.type || 'audio/wav' });
+    const formData = new FormData();
+    formData.append('file', audioFile);
+    formData.append('model', 'whisper-large-v3-turbo');
+
+    const sttRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: formData,
+    });
+    if (!sttRes.ok) {
+      throw new Error(`${sttRes.status} ${await sttRes.text().catch(() => '')}`);
+    }
+    const sttData = await sttRes.json();
+    effectiveUserText = (sttData.text || '').trim() || 'Hello';
+  }
+
+  const messages = [
+    { role: 'system', content: systemInstruction },
+    ...chatHistory.slice(-6).map((msg) => ({
+      role: msg.role === 'user' ? 'user' : 'assistant',
+      content: cleanTextForSpeech(msg.text),
+    })),
+    {
+      role: 'user',
+      content: `User's Current Detected Emotional State: ${currentMood}\nUser says: "${effectiveUserText || 'Hello'}"\nRemember: Do NOT output any timestamp markers (00:25) or markdown formatting symbols (*, #, _).`,
+    },
+  ];
+
+  const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+  let lastError = null;
+
+  for (const modelName of groqModels) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: modelName,
+          messages,
+          temperature: 0.7,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`${res.status} ${await res.text().catch(() => '')}`);
+      }
+
+      const data = await res.json();
+      const fullText = cleanTextForSpeech(data.choices?.[0]?.message?.content || '');
+      const sentences = fullText.match(/[^.?!]+[.?!]+|[^.?!]+$/g) || [fullText];
+      for (const sentence of sentences) {
+        const cleaned = cleanTextForSpeech(sentence);
+        if (cleaned && onSentenceChunk) {
+          onSentenceChunk(cleaned);
+        }
+      }
+      return fullText;
+    } catch (err) {
+      console.warn(`Groq attempt with '${modelName}' failed:`, err);
+      lastError = err;
+    }
+  }
+
+  throw new Error(parseGeminiError(lastError, 'groq'));
+};
+
 /**
- * Streams Gemini response using Gemini 3.1 Flash Live Preview model.
+ * Streams AI response using Gemini 3.5 Flash-Lite / 3.8 Flash / 4 Hydrogen (or Groq if gsk_ key).
  * Emits completed sentences as soon as sentence boundary punctuation (. ! ?) is detected.
  */
 export const streamGeminiResponse = async ({
@@ -98,8 +187,30 @@ export const streamGeminiResponse = async ({
   mode = MODES.STORY_WEAVER,
   onSentenceChunk,
 }) => {
-  const ai = createGeminiClient(apiKey);
+  const activeKey = (apiKey || getStoredApiKey()).trim();
+  if (!activeKey) {
+    throw new Error('API key is missing. Please enter a Gemini or Groq API key in Settings.');
+  }
+
   const systemInstruction = MODE_INSTRUCTIONS[mode] || MODE_INSTRUCTIONS.STORY_WEAVER;
+
+  if (activeKey.startsWith('gsk_')) {
+    try {
+      return await streamGroqResponse({
+        apiKey: activeKey,
+        userPrompt,
+        audioBlob,
+        currentMood,
+        chatHistory,
+        systemInstruction,
+        onSentenceChunk,
+      });
+    } catch (err) {
+      throw new Error(parseGeminiError(err, 'groq'));
+    }
+  }
+
+  const ai = createGeminiClient(activeKey);
 
   const historyText = chatHistory
     .slice(-6)
@@ -131,12 +242,11 @@ export const streamGeminiResponse = async ({
     contents = `${contextHeader}\nUser says: "${userPrompt || 'Hello'}"\nRemember: Do NOT output any timestamp markers (00:25) or markdown formatting symbols (*, #, _).`;
   }
 
-  // Target Gemini 3.1 Flash Live Preview model code
+  // Active Gemini 3 & 4 REST models ordered from lowest-usage/highest-free-limit to frontier fallback
   const candidateModels = [
-    'gemini-3.1-flash-live-preview',
-    'gemini-3.1-flash-tts-preview',
-    'gemini-2.5-flash-live-preview',
-    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-4-hydrogen',
   ];
   let lastError = null;
 
@@ -184,5 +294,5 @@ export const streamGeminiResponse = async ({
   }
 
   // If all models failed, throw clean error
-  throw new Error(parseGeminiError(lastError));
+  throw new Error(parseGeminiError(lastError, 'gemini'));
 };
